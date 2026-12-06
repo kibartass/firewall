@@ -1,0 +1,16 @@
+[Unit]
+Description=Firewall Exploration Lab - probe agent for self-check scripts
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/firewall-lab/lab_probe.py
+Restart=on-failure
+RestartSec=2
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

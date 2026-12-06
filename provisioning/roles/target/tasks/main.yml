@@ -1,0 +1,17 @@
+---
+- name: Install target dependencies
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+    name:
+      - python3
+      - iptables
+      - iproute2
+    state: present
+
+- name: Add return routes towards the other lab networks via the router
+  ansible.builtin.command: "ip route replace {{ item }} via {{ lab_target_gateway }}"
+  loop:
+    - "{{ lab_server_cidr }}"
+    - "{{ lab_client_cidr }}"
+  changed_when: false

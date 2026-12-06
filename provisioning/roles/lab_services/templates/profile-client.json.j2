@@ -1,0 +1,26 @@
+{
+  "services": [
+    {
+      "type": "tcp",
+      "bind": "0.0.0.0",
+      "port": {{ lab_telnet_port | to_json }},
+      "banner": "Lab telnet service on Machine A (client)\r\n"
+    },
+    {
+      "type": "tcp",
+      "bind": "0.0.0.0",
+      "port": {{ lab_diag_port | to_json }},
+      "banner": "Lab diagnostic service on Machine A (client)\r\n"
+    },
+    {
+      "type": "http",
+      "bind": "0.0.0.0",
+      "port": {{ lab_web_port | to_json }},
+      "server_name": "CRCZ-Lab-Intranet/1.0",
+      "routes": {
+        "/": {"body": "Internal intranet web server on Machine A. Reachable only from inside the firewall.\n"},
+        "/flag": {"body": "INTRANET_FLAG={{ flag_reverse }}\n"}
+      }
+    }
+  ]
+}

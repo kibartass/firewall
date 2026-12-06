@@ -1,0 +1,72 @@
+---
+- name: Verify that this sandbox received its own randomized flags
+  hosts: "hosts,routers"
+  gather_facts: false
+  tasks:
+    - name: Require six distinct six-character APG flags
+      ansible.builtin.assert:
+        that:
+          - flag_iptables is defined and flag_lkm is defined and flag_telnet is defined and flag_web is defined and flag_pcap is defined and flag_reverse is defined
+          - '[flag_iptables, flag_lkm, flag_telnet, flag_web, flag_pcap, flag_reverse] | map("string") | map("length") | unique == [6]'
+          - '[flag_iptables, flag_lkm, flag_telnet, flag_web, flag_pcap, flag_reverse] | unique | length == 6'
+          - '[flag_iptables, flag_lkm, flag_telnet, flag_web, flag_pcap, flag_reverse] | join("") is match("^[A-Za-z0-9]{36}$")'
+        fail_msg: "APG flags are missing, not 6 alphanumeric characters, or not distinct. Check variables.yml and the sandbox's APG variable generation."
+        quiet: true
+      run_once: true
+
+- name: Install common lab utilities
+  hosts: "hosts,routers"
+  become: true
+  gather_facts: true
+  tasks:
+    - name: Refresh package metadata and install base tools
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+        name:
+          - iproute2
+          - iptables
+          - python3
+        state: present
+
+- name: Configure Machine B (outside host, SSH server, probe agent)
+  hosts: server
+  become: true
+  gather_facts: true
+  roles:
+    - role: user-access
+      user_access_username: seed
+      user_access_password: dees
+      user_access_sudo: true
+    - role: server
+    - role: lab_services
+      lab_service_profile: server
+
+- name: Configure Machine C (external telnet server and web sites)
+  hosts: target
+  become: true
+  gather_facts: true
+  roles:
+    - role: target
+    - role: lab_services
+      lab_service_profile: target
+
+- name: Configure the perimeter router (egress and ingress filter)
+  hosts: router
+  become: true
+  gather_facts: true
+  roles:
+    - role: router
+
+- name: Configure Machine A (student workstation behind the firewall)
+  hosts: client
+  become: true
+  gather_facts: true
+  roles:
+    - role: user-access
+      user_access_username: seed
+      user_access_password: dees
+      user_access_sudo: true
+    - role: client
+    - role: lab_services
+      lab_service_profile: client

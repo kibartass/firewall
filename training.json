@@ -1,0 +1,391 @@
+
+{
+  "title": "Linux Firewall Exploration Lab - iptables, Netfilter and SSH Tunnels",
+  "description": "A CyberRangeCZ implementation of the SEED Linux Firewall Exploration Lab. Students configure iptables, implement a packet filter as a Netfilter kernel module, and bypass egress and ingress filtering with SSH tunnels.",
+  "prerequisites": [
+    "Basic Linux command-line knowledge",
+    "Basic TCP/IP knowledge (addresses, ports, TCP handshake)",
+    "Basic C programming knowledge"
+  ],
+  "outcomes": [
+    "Configure a stateless packet-filter firewall with iptables",
+    "Implement a packet filter as a loadable kernel module using Netfilter hooks",
+    "Explain egress filtering and evade it with SSH local and dynamic port forwarding",
+    "Explain ingress filtering and evade it with a reverse SSH tunnel",
+    "Use packet captures to show what a perimeter firewall can and cannot observe"
+  ],
+  "state": "UNRELEASED",
+  "levels": [
+    {
+      "title": "Lab briefing",
+      "level_type": "INFO_LEVEL",
+      "order": 0,
+      "estimated_duration": 3,
+      "minimal_possible_solve_time": null,
+      "content": "# Linux Firewall Exploration Lab\n\nYou work for an organization that protects its internal network with firewalls. In this lab you will **use** a packet-filtering firewall, **build** a simple one inside the Linux kernel, and then **evade** egress and ingress filtering with SSH tunnels.\n\n## Topology\n\n| Node | Role | Address |\n|---|---|---|\n| `client` | **Machine A** - your workstation behind the firewall. Runs an internal intranet web server (tcp/80). | `1.2.30.5/24` |\n| `server` | **Machine B** - a host outside the firewall with an SSH server (tcp/22) and a lab telnet service (tcp/23). | `1.2.20.5/24` |\n| `target` | **Machine C** - external services: telnet (tcp/23), a social web site (tcp/80) and a news site (tcp/8080). No trainee login. | `1.2.40.10/24` |\n| `router` | **Perimeter firewall** between the three networks. No trainee login; you cannot change it. | `1.2.30.1`, `1.2.20.1`, `1.2.40.1` |\n\nBoth `client` and `server` are accessible to you. The router blocks (a) telnet and the social web site from the client network to Machine C (egress filtering) and (b) incoming SSH and web connections from the outside to Machine A (ingress filtering).\n\n## Learning outcomes\n\n- Configure a packet-filter firewall with `iptables` and verify its behavior.\n- Implement a packet filter as a Linux loadable kernel module using Netfilter hooks.\n- Explain how SSH local and dynamic port forwarding evade egress filtering.\n- Explain how a reverse SSH tunnel evades ingress filtering.\n- Use packet captures to show what a firewall can and cannot see.\n\n**Safety:** All activity must stay inside this isolated sandbox. Never write a firewall rule or kernel hook that drops *all* packets on Machine A - it would cut your own session."
+    },
+    {
+      "title": "Access the machines",
+      "level_type": "ACCESS_LEVEL",
+      "order": 1,
+      "estimated_duration": 2,
+      "minimal_possible_solve_time": null,
+      "passkey": "start",
+      "cloud_content": "Open both the `client` (Machine A) and `server` (Machine B) nodes from the sandbox topology and log in with:\n\n- Username: `seed`\n- Password: `dees`\n\nKeep at least two terminals open on each machine; several tasks need a tunnel running in one terminal while you work in another. Machine C (`target`) and the `router` are not part of trainee access.\n\nSubmit **`start`** to continue.",
+      "local_content": "This definition is designed for a CyberRangeCZ cloud sandbox."
+    },
+    {
+      "title": "Task 1 - Personal firewall with iptables",
+      "level_type": "TRAINING_LEVEL",
+      "order": 2,
+      "estimated_duration": 15,
+      "minimal_possible_solve_time": 4,
+      "answer": null,
+      "answer_variable_name": "flag_iptables",
+      "content": "Machine A runs a lab telnet service on tcp/23, and so does Machine B. Machine C hosts a news site at `http://1.2.40.10:8080/`. Use `iptables` on **Machine A** (client) as a personal firewall.\n\n1. Check the baseline. All of these should currently work:\n   - `timeout 5 telnet 1.2.20.5` (telnet to Machine B; press `Ctrl+]`, then type `quit` to leave)\n   - `curl --connect-timeout 5 http://1.2.40.10:8080/`\n2. Add rules so that:\n   - **A cannot telnet to B** (outgoing tcp/23 to `1.2.20.5`),\n   - **B cannot telnet to A** (incoming tcp/23 from `1.2.20.5`),\n   - **A cannot visit the external news site** `1.2.40.10`.\n3. Do **not** block unrelated traffic: SSH to Machine B (tcp/22) and everything else from B must keep working. Never change a chain policy to `DROP`.\n4. Run the self-check on Machine A and submit the flag it prints:\n\n```bash\nsudo lab-check-task1\n```\n\nUseful commands: `sudo iptables -L -n --line-numbers`, `sudo iptables -D INPUT 2`, `sudo iptables -F`.\n\nSubmit the six-character flag printed by the self-check.",
+      "solution": "On Machine A:\n\n```bash\nsudo iptables -A OUTPUT -p tcp -d 1.2.20.5 --dport 23 -j DROP\nsudo iptables -A INPUT  -p tcp -s 1.2.20.5 --dport 23 -j DROP\nsudo iptables -A OUTPUT -p tcp -d 1.2.40.10 --dport 8080 -j DROP\nsudo iptables -L -n --line-numbers\nsudo lab-check-task1\n```\n\nOutgoing connections are filtered in the OUTPUT chain (match the destination), incoming ones in the INPUT chain (match the source). Blocking the whole address `1.2.40.10` instead of only port 8080 is also accepted. The self-check tests the rules functionally; the inbound rule is tested from Machine B by a lab probe agent. It prints the flag **`${ANSWER}`**.",
+      "solution_penalized": true,
+      "hints": [
+        {
+          "title": "Which chain?",
+          "content": "Packets leaving Machine A traverse the `OUTPUT` chain; packets arriving at Machine A traverse `INPUT`. Use `-d` (destination) for outgoing rules and `-s` (source) for incoming rules, with `-p tcp --dport 23`.",
+          "hint_penalty": 3,
+          "order": 0
+        },
+        {
+          "title": "Too broad?",
+          "content": "If the self-check says a control test failed, a rule blocks more than it should. List the rules with `sudo iptables -L -n --line-numbers`, delete the broad one with `sudo iptables -D <chain> <number>` and add a narrower one.",
+          "hint_penalty": 2,
+          "order": 1
+        }
+      ],
+      "incorrect_answer_limit": 10,
+      "attachments": [],
+      "max_score": 10,
+      "variant_answers": true,
+      "reference_solution": [],
+      "mitre_techniques": [],
+      "expected_commands": [
+        "iptables",
+        "telnet",
+        "curl",
+        "lab-check-task1"
+      ],
+      "commands_required": false
+    },
+    {
+      "title": "Task 2 - Packet filter as a Netfilter kernel module",
+      "level_type": "TRAINING_LEVEL",
+      "order": 3,
+      "estimated_duration": 35,
+      "minimal_possible_solve_time": 10,
+      "answer": null,
+      "answer_variable_name": "flag_lkm",
+      "content": "A packet filter must run inside the kernel. Linux lets you add code to the running kernel with a **Loadable Kernel Module (LKM)** and attach it to the packet path with **Netfilter hooks**. Build a small firewall on **Machine A**.\n\n**Preparation**\n\n1. Remove your Task 1 rules so only your module is tested: `sudo iptables -F INPUT; sudo iptables -F OUTPUT`.\n2. Warm up with the Hello World module: `cd ~/lkm/hello && make && sudo insmod hello.ko && dmesg | tail -3 && sudo rmmod hello`.\n\n**The firewall module `labfw`**\n\nWork in `~/lkm/labfw`. Copy the starter code with `cp labfw_skeleton.c labfw.c`, then implement these **five rules** (hard-coded, as the lab handout allows) in the two hook functions. The module name must stay `labfw`.\n\n| # | Hook | Rule |\n|---|---|---|\n| 1 | outgoing | drop TCP to `1.2.20.5` port 23 (A to B telnet) |\n| 2 | incoming | drop TCP from `1.2.20.5` to port 23 (B to A telnet) |\n| 3 | outgoing | drop TCP to `1.2.40.10` port 8080 (news site) |\n| 4 | outgoing | drop ICMP echo requests to `1.2.20.5` (ping B) |\n| 5 | incoming | drop ICMP echo requests from `1.2.20.5` (ping from B) |\n\nEverything else must still pass (SSH to B, the lab probe agent on B, and tcp/2323 from B to A).\n\n**Build, load and verify**\n\n```bash\nmake\nsudo insmod labfw.ko\nsudo lab-check-task2\n```\n\nReload after every change: `sudo rmmod labfw`, `make`, `sudo insmod labfw.ko`. Read kernel messages with `dmesg | tail`.\n\n> **Warning:** the example in the lab handout drops *all* packets. Do not do that here: it kills your own session and you cannot recover the machine yourself. Return `NF_DROP` only for the packets listed above.\n\nSubmit the six-character flag printed by `sudo lab-check-task2`.",
+      "solution": "Edit `labfw.c` so that the two hook functions contain:\n\n```c\nstatic unsigned int filter_out(void *priv, struct sk_buff *skb,\n                               const struct nf_hook_state *state)\n{\n    struct iphdr *iph;\n\n    if (!skb)\n        return NF_ACCEPT;\n    iph = ip_hdr(skb);\n\n    if (iph->protocol == IPPROTO_TCP) {\n        struct tcphdr _th, *th;\n\n        th = skb_header_pointer(skb, iph->ihl * 4, sizeof(_th), &_th);\n        if (th) {\n            if (iph->daddr == IPV4(1, 2, 20, 5) && ntohs(th->dest) == 23)\n                return NF_DROP;\n            if (iph->daddr == IPV4(1, 2, 40, 10) && ntohs(th->dest) == 8080)\n                return NF_DROP;\n        }\n    } else if (iph->protocol == IPPROTO_ICMP) {\n        struct icmphdr _ih, *ih;\n\n        ih = skb_header_pointer(skb, iph->ihl * 4, sizeof(_ih), &_ih);\n        if (ih && ih->type == ICMP_ECHO && iph->daddr == IPV4(1, 2, 20, 5))\n            return NF_DROP;\n    }\n    return NF_ACCEPT;\n}\n\nstatic unsigned int filter_in(void *priv, struct sk_buff *skb,\n                              const struct nf_hook_state *state)\n{\n    struct iphdr *iph;\n\n    if (!skb)\n        return NF_ACCEPT;\n    iph = ip_hdr(skb);\n    if (iph->saddr != IPV4(1, 2, 20, 5))\n        return NF_ACCEPT;\n\n    if (iph->protocol == IPPROTO_TCP) {\n        struct tcphdr _th, *th;\n\n        th = skb_header_pointer(skb, iph->ihl * 4, sizeof(_th), &_th);\n        if (th && ntohs(th->dest) == 23)\n            return NF_DROP;\n    } else if (iph->protocol == IPPROTO_ICMP) {\n        struct icmphdr _ih, *ih;\n\n        ih = skb_header_pointer(skb, iph->ihl * 4, sizeof(_ih), &_ih);\n        if (ih && ih->type == ICMP_ECHO)\n            return NF_DROP;\n    }\n    return NF_ACCEPT;\n}\n```\n\nThe outgoing hook is attached to `NF_INET_LOCAL_OUT` and the incoming hook to `NF_INET_LOCAL_IN` (already done in the starter code). Then:\n\n```bash\ncd ~/lkm/labfw\nmake\nsudo insmod labfw.ko\nsudo lab-check-task2\n```\n\nThe flag printed is **`${ANSWER}`**. Unload the module afterwards with `sudo rmmod labfw`.",
+      "solution_penalized": true,
+      "hints": [
+        {
+          "title": "Where do the hooks attach?",
+          "content": "The starter code already registers two hooks: `NF_INET_LOCAL_OUT` (packets leaving Machine A) and `NF_INET_LOCAL_IN` (packets arriving at Machine A). Put your outgoing rules in `filter_out` and your incoming rules in `filter_in`.",
+          "hint_penalty": 3,
+          "order": 0
+        },
+        {
+          "title": "Reading packet fields",
+          "content": "`ip_hdr(skb)` returns the IP header: compare `iph->daddr` / `iph->saddr` with `IPV4(a, b, c, d)` and check `iph->protocol` (`IPPROTO_TCP`, `IPPROTO_ICMP`). The TCP header starts `iph->ihl * 4` bytes into the packet; `ntohs(th->dest)` is the destination port. For ICMP compare `ih->type` with `ICMP_ECHO`.",
+          "hint_penalty": 5,
+          "order": 1
+        },
+        {
+          "title": "Check a rule by hand",
+          "content": "After loading the module test each rule yourself: `timeout 5 telnet 1.2.20.5`, `ping -c 1 -W 2 1.2.20.5` and `curl --connect-timeout 5 http://1.2.40.10:8080/` must fail, while `nc -zv -w3 1.2.20.5 22` must still succeed.",
+          "hint_penalty": 2,
+          "order": 2
+        }
+      ],
+      "incorrect_answer_limit": 10,
+      "attachments": [],
+      "max_score": 15,
+      "variant_answers": true,
+      "reference_solution": [],
+      "mitre_techniques": [],
+      "expected_commands": [
+        "make",
+        "insmod",
+        "rmmod",
+        "dmesg",
+        "lab-check-task2"
+      ],
+      "commands_required": false
+    },
+    {
+      "title": "Task 3a - Evade egress filtering with an SSH tunnel",
+      "level_type": "TRAINING_LEVEL",
+      "order": 4,
+      "estimated_duration": 10,
+      "minimal_possible_solve_time": 3,
+      "answer": null,
+      "answer_variable_name": "flag_telnet",
+      "content": "The router blocks telnet from the client network to the external telnet server on Machine C (`1.2.40.10`). SSH to Machine B (`1.2.20.5`) is allowed, and Machine B is **outside** the egress filter. Build an SSH tunnel through Machine B.\n\n1. On **Machine A**, show that the direct connection is blocked: `timeout 8 telnet 1.2.40.10`.\n2. Open a tunnel from a local port to Machine C's telnet port through Machine B (password `dees`). Keep this terminal open:\n\n```bash\nssh -L 8000:1.2.40.10:23 seed@1.2.20.5\n```\n\n3. In a second terminal on Machine A, connect through the tunnel: `telnet localhost 8000`.\n4. Read the server banner and find the line `TELNET_FLAG=<token>`. Leave telnet with `Ctrl+]`, then `quit`.\n\nSubmit only the six-character token after `TELNET_FLAG=`.",
+      "solution": "Direct telnet fails because the router rejects tcp/23 from the client network to `1.2.40.10`:\n\n```bash\ntimeout 8 telnet 1.2.40.10\n```\n\nOpen the local forward (answer `yes` to the host-key question, password `dees`):\n\n```bash\nssh -L 8000:1.2.40.10:23 seed@1.2.20.5\n```\n\nIn a second terminal:\n\n```bash\ntelnet localhost 8000\n```\n\nThe banner contains `TELNET_FLAG=${ANSWER}`. Submit that value.\n\nWhy it works: Machine A only opens a connection to `localhost:8000`, which the SSH client carries inside the encrypted SSH session to Machine B (tcp/22, allowed). Machine B, which is outside the egress filter, opens the final connection to `1.2.40.10:23`. The router never sees a telnet packet from the client network.",
+      "solution_penalized": true,
+      "hints": [
+        {
+          "title": "Local port forwarding",
+          "content": "Use `ssh -L <local-port>:<destination-host>:<destination-port> <user>@<ssh-server>`. The destination host is resolved and contacted by the SSH **server** (Machine B).",
+          "hint_penalty": 2,
+          "order": 0
+        }
+      ],
+      "incorrect_answer_limit": 10,
+      "attachments": [],
+      "max_score": 8,
+      "variant_answers": true,
+      "reference_solution": [],
+      "mitre_techniques": [],
+      "expected_commands": [
+        "ssh",
+        "telnet"
+      ],
+      "commands_required": false
+    },
+    {
+      "title": "Task 3b - Evade egress filtering with dynamic port forwarding",
+      "level_type": "TRAINING_LEVEL",
+      "order": 5,
+      "estimated_duration": 10,
+      "minimal_possible_solve_time": 3,
+      "answer": null,
+      "answer_variable_name": "flag_web",
+      "content": "The router also blocks the social web site on Machine C (`http://1.2.40.10/`, tcp/80; on this lab also known as `www.social.lab`). Instead of forwarding one fixed destination, use **dynamic port forwarding**: SSH turns into a SOCKS proxy and Machine B decides where each connection goes.\n\n1. On **Machine A**, request `curl --connect-timeout 5 http://1.2.40.10/flag` and observe the failure.\n2. Start the dynamic tunnel (password `dees`) and keep the terminal open:\n\n```bash\nssh -D 9000 -C -N seed@1.2.20.5\n```\n\n3. In another terminal, fetch the site through the SOCKS proxy: `curl --socks5-hostname 127.0.0.1:9000 http://www.social.lab/flag`.\n4. Break the tunnel (`Ctrl+C` in its terminal) and try step 3 again: what happens? Restart the tunnel and confirm it works again.\n\nSubmit only the six-character value after `SOCIAL_FLAG=`.",
+      "solution": "Direct access fails because the router rejects tcp/80 from the client network to `1.2.40.10`:\n\n```bash\ncurl --connect-timeout 5 http://1.2.40.10/flag\n```\n\nStart the SOCKS tunnel and fetch the page through it:\n\n```bash\nssh -D 9000 -C -N seed@1.2.20.5\ncurl --socks5-hostname 127.0.0.1:9000 http://www.social.lab/flag\n```\n\nThe response is `SOCIAL_FLAG=${ANSWER}`. Submit that value. With `--socks5-hostname` the name `www.social.lab` is resolved by Machine B (which knows it from `/etc/hosts`), not by Machine A. When the tunnel is stopped, curl fails with a connection error to `127.0.0.1:9000`; when it is restarted the request works again.\n\nWhy it works: the client talks only to Machine B over SSH. The SOCKS request inside the encrypted session tells B which destination to contact, so the egress filter sees nothing but SSH traffic to `1.2.20.5:22`.",
+      "solution_penalized": true,
+      "hints": [
+        {
+          "title": "SOCKS proxy",
+          "content": "`ssh -D 9000 ...` opens a SOCKS5 proxy on `localhost:9000`. Tell curl to use it with `--socks5-hostname 127.0.0.1:9000` (the `-hostname` variant lets Machine B resolve the name).",
+          "hint_penalty": 2,
+          "order": 0
+        }
+      ],
+      "incorrect_answer_limit": 10,
+      "attachments": [],
+      "max_score": 8,
+      "variant_answers": true,
+      "reference_solution": [],
+      "mitre_techniques": [],
+      "expected_commands": [
+        "ssh",
+        "curl"
+      ],
+      "commands_required": false
+    },
+    {
+      "title": "Task 3c - Prove what the firewall can see",
+      "level_type": "TRAINING_LEVEL",
+      "order": 6,
+      "estimated_duration": 12,
+      "minimal_possible_solve_time": 4,
+      "answer": null,
+      "answer_variable_name": "flag_pcap",
+      "content": "Reachability is not enough evidence. Use packet captures to show why the egress filter cannot see the blocked traffic.\n\nKeep the dynamic tunnel from Task 3b running on Machine A (`ssh -D 9000 -C -N seed@1.2.20.5`), then:\n\n1. On **Machine B**, find the interface that reaches Machine C: `ip -o route get 1.2.40.10`. Start a capture on it showing the HTTP leg between B and C:\n\n```bash\nsudo tcpdump -ni <interface> -s0 -A 'host 1.2.40.10 and tcp port 80'\n```\n\n2. On **Machine A**, request `curl -i --socks5-hostname 127.0.0.1:9000 http://1.2.40.10/capture`.\n3. On Machine B, read the **HTTP response header** `X-Lab-Flag` in the capture.\n4. On **Machine A**, capture its own interface during the request (`sudo tcpdump -ni <interface> 'host 1.2.20.5'`). Compare: on Machine A you see only SSH to Machine B; on Machine B you see the plaintext HTTP request to Machine C.\n\nSubmit the six-character value of the `X-Lab-Flag` header.",
+      "solution": "On Machine B:\n\n```bash\nIFACE=$(ip -o route get 1.2.40.10 | awk '{for (i=1; i<=NF; i++) if ($i==\"dev\") {print $(i+1); exit}}')\nsudo tcpdump -ni \"$IFACE\" -s0 -A 'host 1.2.40.10 and tcp port 80'\n```\n\nOn Machine A, with the `ssh -D` tunnel running:\n\n```bash\ncurl -i --socks5-hostname 127.0.0.1:9000 http://1.2.40.10/capture\n```\n\nThe capture on Machine B shows the response header `X-Lab-Flag: ${ANSWER}`. Submit that value.\n\nInterpretation: on Machine A's interface the traffic is only SSH (tcp/22) to `1.2.20.5`; the HTTP request is encrypted inside it, so the perimeter filter cannot match it by destination address or port. On Machine B's interface toward Machine C, the same request appears as ordinary plaintext HTTP from `1.2.20.5` - a source the egress filter does not restrict.",
+      "solution_penalized": true,
+      "hints": [
+        {
+          "title": "Which machine?",
+          "content": "The plaintext HTTP request to Machine C only exists on **Machine B**, after the SSH tunnel has been decrypted. A capture on Machine A shows just encrypted SSH.",
+          "hint_penalty": 3,
+          "order": 0
+        },
+        {
+          "title": "Capture tips",
+          "content": "Use `-A` to print packet payloads as text and filter with `host 1.2.40.10 and tcp port 80`. The flag is in a response header called `X-Lab-Flag`.",
+          "hint_penalty": 2,
+          "order": 1
+        }
+      ],
+      "incorrect_answer_limit": 10,
+      "attachments": [],
+      "max_score": 7,
+      "variant_answers": true,
+      "reference_solution": [],
+      "mitre_techniques": [],
+      "expected_commands": [
+        "tcpdump",
+        "curl",
+        "ip"
+      ],
+      "commands_required": false
+    },
+    {
+      "title": "Task 4 - Evade ingress filtering with a reverse SSH tunnel",
+      "level_type": "TRAINING_LEVEL",
+      "order": 7,
+      "estimated_duration": 12,
+      "minimal_possible_solve_time": 3,
+      "answer": null,
+      "answer_variable_name": "flag_reverse",
+      "content": "Machine A runs an internal web server on tcp/80 that is reachable only from inside. You are now \"at home\" on **Machine B**. The perimeter firewall blocks incoming SSH and web connections from the outside to Machine A, but it does **not** block connections that Machine A opens outward. Use a **reverse SSH tunnel**.\n\n1. On **Machine B**, show that direct access fails: `curl --connect-timeout 5 http://1.2.30.5/` and `ssh -o ConnectTimeout=5 seed@1.2.30.5`.\n2. On **Machine A**, open a reverse tunnel to Machine B (password `dees`) and keep the terminal open:\n\n```bash\nssh -N -R 9090:localhost:80 seed@1.2.20.5\n```\n\n3. On **Machine B**, the intranet web server is now available on `localhost:9090`: `curl http://localhost:9090/flag`.\n\nSubmit only the six-character value after `INTRANET_FLAG=`.",
+      "solution": "Direct access from Machine B fails because the router rejects new tcp/22 and tcp/80 connections from the outside to `1.2.30.5`:\n\n```bash\ncurl --connect-timeout 5 http://1.2.30.5/\nssh -o ConnectTimeout=5 seed@1.2.30.5\n```\n\nOn Machine A, Machine A itself connects **out** to Machine B and asks B to listen on port 9090:\n\n```bash\nssh -N -R 9090:localhost:80 seed@1.2.20.5\n```\n\nOn Machine B:\n\n```bash\ncurl http://localhost:9090/flag\n```\n\nThe response is `INTRANET_FLAG=${ANSWER}`. Submit that value.\n\nWhy it works: the firewall only blocks connections *initiated from outside*. The reverse tunnel is an outbound SSH connection from A to B (tcp/22 to `1.2.20.5`, allowed). Anything B sends to `localhost:9090` travels back through that already established connection and Machine A delivers it to its own `localhost:80`.",
+      "solution_penalized": true,
+      "hints": [
+        {
+          "title": "Reverse forwarding",
+          "content": "`ssh -R <port-on-B>:<host-seen-from-A>:<port> <user>@<B>` is run on **Machine A**. B then listens on `<port-on-B>`; connections to it are carried back to A, which connects to `<host-seen-from-A>:<port>`.",
+          "hint_penalty": 2,
+          "order": 0
+        }
+      ],
+      "incorrect_answer_limit": 10,
+      "attachments": [],
+      "max_score": 7,
+      "variant_answers": true,
+      "reference_solution": [],
+      "mitre_techniques": [],
+      "expected_commands": [
+        "ssh",
+        "curl"
+      ],
+      "commands_required": false
+    },
+    {
+      "title": "Knowledge check",
+      "level_type": "ASSESSMENT_LEVEL",
+      "order": 8,
+      "estimated_duration": 6,
+      "questions": [
+        {
+          "question_type": "MCQ",
+          "text": "Which kernel mechanism lets a loadable kernel module inspect and drop packets on their way through the Linux network stack?",
+          "points": 9,
+          "penalty": 0,
+          "order": 0,
+          "answer_required": true,
+          "choices": [
+            {
+              "text": "Netfilter hooks, to which the module registers callback functions.",
+              "correct": true,
+              "order": 0
+            },
+            {
+              "text": "Writing to /proc/net/firewall.",
+              "correct": false,
+              "order": 1
+            },
+            {
+              "text": "Replacing the network card driver.",
+              "correct": false,
+              "order": 2
+            }
+          ]
+        },
+        {
+          "question_type": "MCQ",
+          "text": "In 'ssh -L 8000:1.2.40.10:23 seed@1.2.20.5', which machine opens the final connection to 1.2.40.10:23?",
+          "points": 9,
+          "penalty": 0,
+          "order": 1,
+          "answer_required": true,
+          "choices": [
+            {
+              "text": "The local client, which sends the packets directly.",
+              "correct": false,
+              "order": 0
+            },
+            {
+              "text": "The SSH server (1.2.20.5), after receiving the data through the tunnel.",
+              "correct": true,
+              "order": 1
+            },
+            {
+              "text": "The router.",
+              "correct": false,
+              "order": 2
+            }
+          ]
+        },
+        {
+          "question_type": "MCQ",
+          "text": "Why can the egress filter not block the web traffic carried by 'ssh -D'?",
+          "points": 9,
+          "penalty": 0,
+          "order": 2,
+          "answer_required": true,
+          "choices": [
+            {
+              "text": "The filter only sees encrypted SSH traffic to the SSH server; the real destination is hidden inside the tunnel.",
+              "correct": true,
+              "order": 0
+            },
+            {
+              "text": "SSH traffic is exempt from all firewalls by protocol design.",
+              "correct": false,
+              "order": 1
+            },
+            {
+              "text": "The SOCKS proxy changes the router's rules.",
+              "correct": false,
+              "order": 2
+            }
+          ]
+        },
+        {
+          "question_type": "MCQ",
+          "text": "What is the difference between 'ssh -L' and 'ssh -D'?",
+          "points": 9,
+          "penalty": 0,
+          "order": 3,
+          "answer_required": true,
+          "choices": [
+            {
+              "text": "-L forwards to one fixed destination; -D creates a SOCKS proxy that picks the destination per connection.",
+              "correct": true,
+              "order": 0
+            },
+            {
+              "text": "-L encrypts the traffic and -D does not.",
+              "correct": false,
+              "order": 1
+            },
+            {
+              "text": "-D only works for telnet.",
+              "correct": false,
+              "order": 2
+            }
+          ]
+        },
+        {
+          "question_type": "MCQ",
+          "text": "Why does a reverse SSH tunnel defeat a firewall that blocks incoming SSH to an internal machine?",
+          "points": 9,
+          "penalty": 0,
+          "order": 4,
+          "answer_required": true,
+          "choices": [
+            {
+              "text": "The internal machine opens the SSH connection outward, which the firewall allows; the outside host then reuses that connection.",
+              "correct": true,
+              "order": 0
+            },
+            {
+              "text": "The reverse tunnel disables the firewall on the internal machine.",
+              "correct": false,
+              "order": 1
+            },
+            {
+              "text": "The firewall cannot filter port 22.",
+              "correct": false,
+              "order": 2
+            }
+          ]
+        }
+      ],
+      "instructions": "Answer the questions about packet filtering, Netfilter, and SSH tunneling.",
+      "assessment_type": "TEST"
+    }
+  ],
+  "estimated_duration": 105,
+  "variant_sandboxes": true
+}

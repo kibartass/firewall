@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+CLIENT_IP={{ lab_client_ip | quote }}
+CLIENT_CIDR={{ lab_client_cidr | quote }}
+SERVER_CIDR={{ lab_server_cidr | quote }}
+TARGET_IP={{ lab_target_ip | quote }}
+TELNET_PORT={{ lab_telnet_port | quote }}
+WEB_PORT={{ lab_web_port | quote }}
+
+# All lab filtering lives in its own chain so it can be rebuilt idempotently.
+iptables -N LAB_PERIMETER 2>/dev/null || true
+iptables -F LAB_PERIMETER
+
+# Egress filter: machines inside (client network) may not reach the external
+# telnet server or the social web site on Machine C. Everything else, including
+# SSH to Machine B and the news site on tcp/8080, stays reachable.
+iptables -A LAB_PERIMETER -s "${CLIENT_CIDR}" -d "${TARGET_IP}/32" -p tcp --dport "${TELNET_PORT}" \
+    -m comment --comment "lab egress: block telnet to external server" \
+    -j REJECT --reject-with icmp-admin-prohibited
+iptables -A LAB_PERIMETER -s "${CLIENT_CIDR}" -d "${TARGET_IP}/32" -p tcp --dport "${WEB_PORT}" \
+    -m comment --comment "lab egress: block social web site" \
+    -j REJECT --reject-with icmp-admin-prohibited
+
+# Ingress filter: outside machines (server network) may not open new SSH or
+# web connections to the internal workstation. Outbound connections made BY the
+# workstation (for example to Machine B on tcp/22) are not affected.
+iptables -A LAB_PERIMETER -s "${SERVER_CIDR}" -d "${CLIENT_IP}/32" -p tcp --dport 22 \
+    -m comment --comment "lab ingress: block incoming ssh" \
+    -j REJECT --reject-with icmp-admin-prohibited
+iptables -A LAB_PERIMETER -s "${SERVER_CIDR}" -d "${CLIENT_IP}/32" -p tcp --dport "${WEB_PORT}" \
+    -m comment --comment "lab ingress: block incoming web" \
+    -j REJECT --reject-with icmp-admin-prohibited
+
+if ! iptables -C FORWARD -j LAB_PERIMETER 2>/dev/null; then
+    iptables -I FORWARD 1 -j LAB_PERIMETER
+fi

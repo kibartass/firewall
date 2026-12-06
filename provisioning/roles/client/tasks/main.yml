@@ -1,0 +1,124 @@
+---
+- name: Install client-side tools and build environment
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+    name:
+      - build-essential
+      - kmod
+      - iproute2
+      - iptables
+      - tcpdump
+      - curl
+      - telnet
+      - openssh-client
+      - openssh-server
+      - net-tools
+      - netcat-openbsd
+      - iputils-ping
+    state: present
+
+- name: Install kernel headers matching the running kernel
+  ansible.builtin.apt:
+    name: "linux-headers-{{ ansible_kernel }}"
+    state: present
+  register: lab_headers_result
+  ignore_errors: true
+
+- name: Fall back to the generic kernel headers package
+  ansible.builtin.apt:
+    name: linux-headers-generic
+    state: present
+  when: lab_headers_result is failed
+  ignore_errors: true
+
+- name: Add routes towards the other lab networks via the router
+  ansible.builtin.command: "ip route replace {{ item }} via {{ lab_client_gateway }}"
+  loop:
+    - "{{ lab_server_cidr }}"
+    - "{{ lab_target_cidr }}"
+  changed_when: false
+
+- name: Add lab host names for the external sites
+  ansible.builtin.blockinfile:
+    path: /etc/hosts
+    marker: "# {mark} FIREWALL LAB HOSTS"
+    block: |
+      {{ lab_target_ip }} www.social.lab social.lab news.lab
+
+- name: Stop web servers that would occupy port 80 and 23
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+  loop:
+    - apache2
+    - nginx
+    - inetd
+    - openbsd-inetd
+  failed_when: false
+
+- name: Install the Task 1 self-check script
+  ansible.builtin.template:
+    src: lab-check-task1.sh.j2
+    dest: /usr/local/sbin/lab-check-task1
+    owner: root
+    group: root
+    mode: '0750'
+
+- name: Install the Task 2 self-check script
+  ansible.builtin.template:
+    src: lab-check-task2.sh.j2
+    dest: /usr/local/sbin/lab-check-task2
+    owner: root
+    group: root
+    mode: '0750'
+
+- name: Create the kernel-module work directories
+  ansible.builtin.file:
+    path: "/home/seed/{{ item }}"
+    state: directory
+    owner: seed
+    group: seed
+    mode: '0755'
+  loop:
+    - lkm
+    - lkm/hello
+    - lkm/labfw
+
+- name: Copy the kernel-module starter files
+  ansible.builtin.copy:
+    src: "lkm/{{ item }}"
+    dest: "/home/seed/lkm/{{ item }}"
+    owner: seed
+    group: seed
+    mode: '0644'
+  loop:
+    - hello/hello.c
+    - hello/Makefile
+    - labfw/labfw_skeleton.c
+    - labfw/Makefile
+
+- name: Create student lab notes
+  ansible.builtin.copy:
+    dest: /home/seed/README-firewall-lab.txt
+    owner: seed
+    group: seed
+    mode: '0644'
+    content: |
+      Firewall Exploration Lab - Machine A (workstation behind the firewall)
+      =====================================================================
+      Machine A:  1.2.30.5   (this machine)
+      Machine B:  1.2.20.5   (outside host: SSH tcp/22, lab telnet tcp/23)
+      Machine C:  1.2.40.10  (external: telnet tcp/23, social site tcp/80, news site tcp/8080)
+
+      Task 1  iptables personal firewall      -> sudo lab-check-task1
+      Task 2  Netfilter kernel module (LKM)   -> ~/lkm/labfw, then sudo lab-check-task2
+      Task 3  SSH tunnels around the egress filter on the router
+      Task 4  Reverse SSH tunnel around the ingress filter on the router
+
+      Kernel-module starter files: ~/lkm/hello and ~/lkm/labfw
+      (cp labfw_skeleton.c labfw.c, edit, make, sudo insmod labfw.ko)
+
+      Never write a rule or a hook that drops ALL packets: it cuts your own session.
+      The perimeter firewall is on the router; you cannot and need not change it.

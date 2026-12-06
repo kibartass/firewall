@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# Firewall Exploration Lab - Task 2 self-check (run on Machine A with sudo).
+# Verifies that the kernel module "labfw" is loaded and that it enforces the
+# five required rules. iptables rules must be flushed first so that only the
+# kernel module is being tested.
+set -uo pipefail
+
+SERVER_IP={{ lab_server_ip | quote }}
+CLIENT_IP={{ lab_client_ip | quote }}
+SITE_IP={{ lab_target_ip | quote }}
+TELNET_PORT={{ lab_telnet_port | quote }}
+SITE_PORT={{ lab_site_port | quote }}
+DIAG_PORT={{ lab_diag_port | quote }}
+PROBE_PORT={{ lab_probe_port | quote }}
+FLAG={{ flag_lkm | quote }}
+
+if [[ ${EUID} -ne 0 ]]; then
+    echo "Run this check with sudo: sudo lab-check-task2" >&2
+    exit 1
+fi
+
+tcp_open() {
+    timeout 4 bash -c 'exec 3<>"/dev/tcp/$1/$2"' _ "$1" "$2" >/dev/null 2>&1
+}
+
+probe() {
+    curl -fsS --max-time 15 \
+        "http://${SERVER_IP}:${PROBE_PORT}/probe?proto=$1&host=$2&port=$3" 2>/dev/null | tr -d '\r\n'
+}
+
+failures=0
+pass() { echo "[PASS] $1"; }
+fail() { echo "[FAIL] $1"; failures=$((failures + 1)); }
+
+if [[ ! -d /sys/module/labfw ]]; then
+    echo "[FAIL] Kernel module 'labfw' is not loaded (sudo insmod labfw.ko)"
+    exit 1
+fi
+pass "Kernel module labfw is loaded"
+
+if { iptables -S INPUT; iptables -S OUTPUT; } 2>/dev/null \
+    | grep -Eq -- '^-P (INPUT|OUTPUT) (DROP|REJECT)$|-j (DROP|REJECT)'; then
+    echo "[FAIL] iptables INPUT/OUTPUT rules are still present." >&2
+    echo "       Flush them first so only your kernel module is tested:" >&2
+    echo "         sudo iptables -F INPUT; sudo iptables -F OUTPUT" >&2
+    exit 1
+fi
+pass "No iptables DROP/REJECT rules interfere with the test"
+
+if [[ "$(probe tcp 127.0.0.1 "${TELNET_PORT}")" != "REACHABLE" ]] \
+    || [[ "$(probe tcp "${SITE_IP}" "${SITE_PORT}")" != "REACHABLE" ]]; then
+    echo "Cannot reach the lab probe agent on Machine B (${SERVER_IP}:${PROBE_PORT}), or a lab" >&2
+    echo "service is down. Make sure your module does not block traffic to Machine B port ${PROBE_PORT}." >&2
+    exit 2
+fi
+
+echo "Checking the five required rules..."
+
+if tcp_open "${SERVER_IP}" "${TELNET_PORT}"; then
+    fail "Rule 1: A -> B tcp/${TELNET_PORT} is not blocked"
+else
+    pass "Rule 1: A -> B tcp/${TELNET_PORT} is blocked"
+fi
+
+if [[ "$(probe tcp "${CLIENT_IP}" "${TELNET_PORT}")" == "REACHABLE" ]]; then
+    fail "Rule 2: B -> A tcp/${TELNET_PORT} is not blocked"
+else
+    pass "Rule 2: B -> A tcp/${TELNET_PORT} is blocked"
+fi
+
+if tcp_open "${SITE_IP}" "${SITE_PORT}"; then
+    fail "Rule 3: A -> ${SITE_IP} tcp/${SITE_PORT} is not blocked"
+else
+    pass "Rule 3: A -> ${SITE_IP} tcp/${SITE_PORT} is blocked"
+fi
+
+if ping -c 1 -W 2 "${SERVER_IP}" >/dev/null 2>&1; then
+    fail "Rule 4: ping A -> B (ICMP echo request) is not blocked"
+else
+    pass "Rule 4: ping A -> B is blocked"
+fi
+
+if [[ "$(probe icmp "${CLIENT_IP}" 0)" == "REACHABLE" ]]; then
+    fail "Rule 5: ping B -> A (ICMP echo request) is not blocked"
+else
+    pass "Rule 5: ping B -> A is blocked"
+fi
+
+if tcp_open "${SERVER_IP}" 22; then
+    pass "Control: A -> B ssh (tcp/22) still works"
+else
+    fail "Control: A -> B ssh (tcp/22) is blocked; your module is too broad"
+fi
+
+if [[ "$(probe tcp "${CLIENT_IP}" "${DIAG_PORT}")" == "REACHABLE" ]]; then
+    pass "Control: B -> A diagnostic service (tcp/${DIAG_PORT}) still works"
+else
+    fail "Control: B -> A diagnostic service (tcp/${DIAG_PORT}) is blocked; your module is too broad"
+fi
+
+if [[ ${failures} -eq 0 ]]; then
+    echo
+    echo "All Task 2 checks passed."
+    echo "Flag: ${FLAG}"
+    exit 0
+fi
+echo
+echo "${failures} check(s) failed. Fix your module, reload it and run the check again."
+exit 1

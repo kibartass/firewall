@@ -1,0 +1,124 @@
+---
+- name: Install server-side lab tools
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+    name:
+      - openssh-server
+      - openssh-client
+      - iproute2
+      - iptables
+      - tcpdump
+      - curl
+      - telnet
+      - net-tools
+      - netcat-openbsd
+      - iputils-ping
+    state: present
+
+- name: Add routes towards the other lab networks via the router
+  ansible.builtin.command: "ip route replace {{ item }} via {{ lab_server_gateway }}"
+  loop:
+    - "{{ lab_client_cidr }}"
+    - "{{ lab_target_cidr }}"
+  changed_when: false
+
+- name: Add lab host names for the external sites
+  ansible.builtin.blockinfile:
+    path: /etc/hosts
+    marker: "# {mark} FIREWALL LAB HOSTS"
+    block: |
+      {{ lab_target_ip }} www.social.lab social.lab news.lab
+
+- name: Ensure sshd reads configuration drop-in files
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    line: "Include /etc/ssh/sshd_config.d/*.conf"
+    insertbefore: BOF
+    state: present
+
+- name: Create the sshd drop-in directory
+  ansible.builtin.file:
+    path: /etc/ssh/sshd_config.d
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Allow password login and port forwarding for the trainee
+  ansible.builtin.template:
+    src: 99-lab-tunnel.conf.j2
+    dest: /etc/ssh/sshd_config.d/00-lab-tunnel.conf
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Validate the sshd configuration
+  ansible.builtin.command: sshd -t
+  changed_when: false
+
+- name: Reload sshd
+  ansible.builtin.service:
+    name: ssh
+    state: reloaded
+    enabled: true
+
+- name: Create lab service directory
+  ansible.builtin.file:
+    path: /opt/firewall-lab
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Install the probe agent
+  ansible.builtin.copy:
+    src: lab_probe.py
+    dest: /opt/firewall-lab/lab_probe.py
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Install the probe agent configuration
+  ansible.builtin.template:
+    src: probe-config.json.j2
+    dest: /etc/firewall-lab-probe.json
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Install the probe agent unit
+  ansible.builtin.template:
+    src: lab-probe.service.j2
+    dest: /etc/systemd/system/lab-probe.service
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Enable and start the probe agent
+  ansible.builtin.systemd:
+    name: lab-probe.service
+    daemon_reload: true
+    enabled: true
+    state: restarted
+
+- name: Create server-side student notes
+  ansible.builtin.copy:
+    dest: /home/seed/README-firewall-lab-server.txt
+    owner: seed
+    group: seed
+    mode: '0644'
+    content: |
+      Firewall Exploration Lab - Machine B (outside host)
+      ===================================================
+      Machine B:  1.2.20.5   (SSH server on tcp/22, lab telnet service on tcp/23)
+      Machine A:  1.2.30.5   (workstation behind the firewall)
+      Machine C:  1.2.40.10  (external telnet tcp/23, social site tcp/80, news site tcp/8080)
+
+      You work on this machine in these tasks:
+        Task 3  - the SSH server end of the tunnels; capture the second leg.
+        Task 4  - receive the reverse tunnel opened from Machine A.
+
+      The perimeter firewall is on the router and cannot be changed by you.
+      Find the interface that reaches Machine C with:
+        ip -o route get 1.2.40.10

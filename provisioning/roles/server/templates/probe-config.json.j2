@@ -1,0 +1,14 @@
+{
+  "bind": "0.0.0.0",
+  "port": {{ lab_probe_port | to_json }},
+  "tcp_timeout": 3,
+  "tcp": [
+    "{{ lab_client_ip }}:{{ lab_telnet_port }}",
+    "{{ lab_client_ip }}:{{ lab_diag_port }}",
+    "{{ lab_target_ip }}:{{ lab_site_port }}",
+    "127.0.0.1:{{ lab_telnet_port }}"
+  ],
+  "icmp": [
+    {{ lab_client_ip | to_json }}
+  ]
+}

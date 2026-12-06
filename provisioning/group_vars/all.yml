@@ -1,0 +1,15 @@
+---
+lab_client_ip: 1.2.30.5
+lab_client_cidr: 1.2.30.0/24
+lab_client_gateway: 1.2.30.1
+lab_server_ip: 1.2.20.5
+lab_server_cidr: 1.2.20.0/24
+lab_server_gateway: 1.2.20.1
+lab_target_ip: 1.2.40.10
+lab_target_cidr: 1.2.40.0/24
+lab_target_gateway: 1.2.40.1
+lab_telnet_port: 23
+lab_web_port: 80
+lab_site_port: 8080
+lab_diag_port: 2323
+lab_probe_port: 9999

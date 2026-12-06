@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Firewall Exploration Lab - Task 1 self-check (run on Machine A with sudo).
+# Tests the iptables rules functionally: blocked traffic must fail, control
+# traffic must still work. Inbound rules are tested from Machine B through the
+# lab probe agent.
+set -uo pipefail
+
+SERVER_IP={{ lab_server_ip | quote }}
+CLIENT_IP={{ lab_client_ip | quote }}
+SITE_IP={{ lab_target_ip | quote }}
+TELNET_PORT={{ lab_telnet_port | quote }}
+SITE_PORT={{ lab_site_port | quote }}
+DIAG_PORT={{ lab_diag_port | quote }}
+PROBE_PORT={{ lab_probe_port | quote }}
+FLAG={{ flag_iptables | quote }}
+
+if [[ ${EUID} -ne 0 ]]; then
+    echo "Run this check with sudo: sudo lab-check-task1" >&2
+    exit 1
+fi
+
+tcp_open() {
+    timeout 4 bash -c 'exec 3<>"/dev/tcp/$1/$2"' _ "$1" "$2" >/dev/null 2>&1
+}
+
+probe() {
+    curl -fsS --max-time 15 \
+        "http://${SERVER_IP}:${PROBE_PORT}/probe?proto=$1&host=$2&port=$3" 2>/dev/null | tr -d '\r\n'
+}
+
+failures=0
+pass() { echo "[PASS] $1"; }
+fail() { echo "[FAIL] $1"; failures=$((failures + 1)); }
+
+echo "Checking the lab environment..."
+if [[ "$(probe tcp 127.0.0.1 "${TELNET_PORT}")" != "REACHABLE" ]] \
+    || [[ "$(probe tcp "${SITE_IP}" "${SITE_PORT}")" != "REACHABLE" ]]; then
+    echo "Cannot reach the lab probe agent on Machine B (${SERVER_IP}:${PROBE_PORT}), or a lab" >&2
+    echo "service is down. Make sure your rules do not block traffic to Machine B port ${PROBE_PORT}." >&2
+    exit 2
+fi
+
+echo "Checking your iptables rules..."
+
+if tcp_open "${SERVER_IP}" "${TELNET_PORT}"; then
+    fail "A -> B telnet (tcp/${TELNET_PORT}) still works; it must be blocked"
+else
+    pass "A -> B telnet (tcp/${TELNET_PORT}) is blocked"
+fi
+
+if [[ "$(probe tcp "${CLIENT_IP}" "${TELNET_PORT}")" == "REACHABLE" ]]; then
+    fail "B -> A telnet (tcp/${TELNET_PORT}) still works; it must be blocked"
+else
+    pass "B -> A telnet (tcp/${TELNET_PORT}) is blocked"
+fi
+
+if tcp_open "${SITE_IP}" "${SITE_PORT}"; then
+    fail "A -> external site ${SITE_IP}:${SITE_PORT} still works; it must be blocked"
+else
+    pass "A -> external site ${SITE_IP}:${SITE_PORT} is blocked"
+fi
+
+if tcp_open "${SERVER_IP}" 22; then
+    pass "Control: A -> B ssh (tcp/22) still works"
+else
+    fail "Control: A -> B ssh (tcp/22) is blocked; your rule is too broad"
+fi
+
+if [[ "$(probe tcp "${CLIENT_IP}" "${DIAG_PORT}")" == "REACHABLE" ]]; then
+    pass "Control: B -> A diagnostic service (tcp/${DIAG_PORT}) still works"
+else
+    fail "Control: B -> A diagnostic service (tcp/${DIAG_PORT}) is blocked; your rule is too broad"
+fi
+
+if [[ ${failures} -eq 0 ]]; then
+    echo
+    echo "All Task 1 checks passed."
+    echo "Flag: ${FLAG}"
+    exit 0
+fi
+echo
+echo "${failures} check(s) failed. Adjust your iptables rules and run the check again."
+exit 1

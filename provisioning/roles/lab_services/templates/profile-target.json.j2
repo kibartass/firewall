@@ -1,0 +1,33 @@
+{
+  "services": [
+    {
+      "type": "tcp",
+      "bind": {{ lab_target_ip | to_json }},
+      "port": {{ lab_telnet_port | to_json }},
+      "banner": "Lab telnet server on Machine C (external)\r\nTELNET_FLAG={{ flag_telnet }}\r\n"
+    },
+    {
+      "type": "http",
+      "bind": {{ lab_target_ip | to_json }},
+      "port": {{ lab_web_port | to_json }},
+      "server_name": "CRCZ-Lab-Social/1.0",
+      "routes": {
+        "/": {"body": "Welcome to the lab social network (www.social.lab).\n"},
+        "/flag": {"body": "SOCIAL_FLAG={{ flag_web }}\n"},
+        "/capture": {
+          "body": "Capture this HTTP response on Machine B and inspect its headers.\n",
+          "headers": {"X-Lab-Flag": {{ flag_pcap | to_json }}}
+        }
+      }
+    },
+    {
+      "type": "http",
+      "bind": {{ lab_target_ip | to_json }},
+      "port": {{ lab_site_port | to_json }},
+      "server_name": "CRCZ-Lab-News/1.0",
+      "routes": {
+        "/": {"body": "Lab news portal (news.lab) is reachable.\n"}
+      }
+    }
+  ]
+}

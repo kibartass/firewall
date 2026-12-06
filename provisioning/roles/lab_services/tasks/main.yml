@@ -1,0 +1,46 @@
+---
+- name: Make sure the www-data service account exists
+  ansible.builtin.user:
+    name: www-data
+    system: true
+    create_home: false
+    shell: /usr/sbin/nologin
+
+- name: Create lab service directory
+  ansible.builtin.file:
+    path: /opt/firewall-lab
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Install the lab HTTP/TCP service program
+  ansible.builtin.copy:
+    src: lab_services.py
+    dest: /opt/firewall-lab/lab_services.py
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Install service configuration with per-sandbox flags
+  ansible.builtin.template:
+    src: "profile-{{ lab_service_profile }}.json.j2"
+    dest: /etc/firewall-lab-services.json
+    owner: root
+    group: www-data
+    mode: '0640'
+
+- name: Install lab service unit
+  ansible.builtin.template:
+    src: lab-services.service.j2
+    dest: /etc/systemd/system/lab-services.service
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Enable and start the lab services
+  ansible.builtin.systemd:
+    name: lab-services.service
+    daemon_reload: true
+    enabled: true
+    state: restarted
